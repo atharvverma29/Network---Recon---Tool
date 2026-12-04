@@ -7,6 +7,12 @@ import sys
 from collections.abc import Sequence
 
 from recon_tool import APP_NAME, __version__
+from recon_tool.scanner import (
+    DEFAULT_SCAN_TIMEOUT,
+    OutputPathError,
+    ScannerError,
+    run_nmap_scan,
+)
 from recon_tool.validators import ValidationError, validate_ports, validate_target
 
 
@@ -64,7 +70,95 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional ports or ranges (e.g., 80, 22,80,443, 1-1024).",
     )
 
+    scan_parser = subparsers.add_parser(
+        "scan",
+        help="Run an authorized Nmap scan and save XML output.",
+        description=(
+            "Execute a safe Nmap scan against a loopback, private, or explicitly "
+            "authorized lab target and write XML results to an output file."
+        ),
+    )
+    scan_parser.add_argument(
+        "-t",
+        "--target",
+        required=True,
+        help="Authorized target IPv4/IPv6 address, CIDR range, or lab hostname.",
+    )
+    scan_parser.add_argument(
+        "-p",
+        "--ports",
+        default=None,
+        help="Optional ports or ranges (e.g., 80, 22,80,443, 1-1024).",
+    )
+    scan_parser.add_argument(
+        "-o",
+        "--output",
+        required=True,
+        help="Output file path where Nmap XML results will be saved.",
+    )
+    scan_parser.add_argument(
+        "--timeout",
+        type=int,
+        default=DEFAULT_SCAN_TIMEOUT,
+        help=f"Maximum scan time in seconds (default: {DEFAULT_SCAN_TIMEOUT}).",
+    )
+    scan_parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        default=False,
+        help="Overwrite the output file if it already exists.",
+    )
+    scan_parser.add_argument(
+        "--authorized-lab",
+        action="store_true",
+        default=False,
+        help="Confirm explicit authorization for a non-private lab target.",
+    )
+
     return parser
+
+
+def _handle_validate(args: argparse.Namespace) -> int:
+    """Execute the 'validate' subcommand."""
+    try:
+        target = validate_target(args.target)
+        ports = validate_ports(args.ports) if args.ports is not None else None
+    except ValidationError as exc:
+        print(f"Validation error: {exc}", file=sys.stderr)
+        return 2
+
+    print(f"Valid target: {target}")
+    if ports is not None:
+        print(f"Valid ports: {ports}")
+    return 0
+
+
+def _handle_scan(args: argparse.Namespace) -> int:
+    """Execute the 'scan' subcommand."""
+    try:
+        result = run_nmap_scan(
+            args.target,
+            args.output,
+            ports=args.ports,
+            timeout=args.timeout,
+            overwrite=args.overwrite,
+            allow_authorized_lab=args.authorized_lab,
+        )
+    except ValidationError as exc:
+        print(f"Validation error: {exc}", file=sys.stderr)
+        return 2
+    except OutputPathError as exc:
+        print(f"Output error: {exc}", file=sys.stderr)
+        return 2
+    except ScannerError as exc:
+        print(f"Scan error: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"Scan completed for target: {result.target}")
+    if result.ports is not None:
+        print(f"Scanned ports: {result.ports}")
+    print(f"XML report saved to: {result.output_path}")
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -74,7 +168,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         argv: Optional sequence of CLI arguments (defaults to sys.argv[1:]).
 
     Returns:
-        Exit status code (0 for success, 2 for validation/usage errors).
+        Exit status code (0 for success, 1 for scan failures, 2 for input/output errors).
     """
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
@@ -88,17 +182,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.command == "validate":
-        try:
-            target = validate_target(args.target)
-            ports = validate_ports(args.ports) if args.ports is not None else None
-        except ValidationError as exc:
-            print(f"Validation error: {exc}", file=sys.stderr)
-            return 2
+        return _handle_validate(args)
 
-        print(f"Valid target: {target}")
-        if ports is not None:
-            print(f"Valid ports: {ports}")
-        return 0
+    if args.command == "scan":
+        return _handle_scan(args)
 
     parser.print_help()
     return 0
