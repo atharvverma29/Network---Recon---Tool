@@ -208,6 +208,11 @@ The project currently includes:
 - Service and version enumeration summaries.
 - Improved scan configuration and reporting options.
 
+## License
+
+This project is licensed under the MIT License.
+See the [LICENSE](LICENSE) file for details.
+
 ## Author
 
 **Atharv Verma**
