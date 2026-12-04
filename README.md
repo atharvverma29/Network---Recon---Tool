@@ -1,152 +1,221 @@
-﻿# Network Reconnaissance and Reporting Tool
+# Network Reconnaissance and Reporting Tool
 
-A clean, modular Python CLI tool for network reconnaissance and reporting.
+A modular Python-based command-line tool for controlled network reconnaissance using Nmap. It provides target and port validation, scan execution, authorization checks, timeout handling, and XML output generation.
 
-## Project Status
+## Overview
 
-**Milestone 2 implemented (pending Kali Linux integration verification):** Added Nmap availability detection, safe subprocess XML scanning (`recon_tool/scanner.py`), target authorization checks, the `scan` CLI command, and mocked unit tests. Real Nmap execution has **not** been verified yet and should be tested on Kali Linux. XML parsing, service identification, risk analysis, and HTML reporting belong to upcoming milestones.
+The Network Reconnaissance and Reporting Tool is a Python CLI application designed to simplify basic network reconnaissance in authorized testing environments.
 
-## Current Features
+It combines custom input validation with Nmap integration to execute network scans while applying restrictions to target scope by default.
 
-- **Modular CLI entry point** (`main.py` -> `recon_tool/cli.py`)
-- **Help & version commands:**
-  - `help` / `--help` (`-h`) to display usage and available commands
-  - `version` / `--version` (`-v`) to check the installed tool version
-- **Input validation (`validate`):**
-  - Validates IPv4 addresses, IPv6 addresses, CIDR network ranges, and hostnames
-  - Validates single ports, comma-separated ports, and inclusive port ranges (`1-65535`)
-- **Authorized Nmap XML scanning (`scan`):**
-  - Detects whether `nmap` is available in `PATH` and reports a clear error if missing
-  - Executes Nmap safely via `subprocess.run` with an argument list (`shell=False`), timeout support, and XML output (`-oX`)
-  - Protects existing output files from accidental overwrite unless `--overwrite` is passed
-  - Restricts scanning by default to loopback and private IPv4/IPv6 addresses; hostnames are resolved via DNS before scanning, every resolved IP is validated, and Nmap scans only the exact validated IP addresses
+The project focuses on modular architecture, defensive input handling, subprocess execution, and automated testing.
+
+## Features
+
+- **Modular CLI:** Command-based interface built with Python's `argparse`.
+- **Target Validation:** Supports IPv4, IPv6, CIDR ranges, and hostnames.
+- **Port Validation:** Accepts individual ports, comma-separated ports, and port ranges.
+- **Nmap Integration:** Executes Nmap scans through Python subprocess management.
+- **Scope Restrictions:** Restricts scanning to loopback and private/local targets by default.
+- **Authorized Lab Mode:** Allows explicitly authorized external lab targets through an opt-in flag.
+- **DNS Resolution Checks:** Validates resolved hostname addresses before scanning.
+- **Timeout Handling:** Configurable maximum scan execution time.
+- **XML Output:** Saves Nmap scan results in XML format.
+- **Output Protection:** Prevents accidental overwriting of existing reports unless explicitly requested.
+- **Automated Testing:** Uses pytest for CLI, validation, and scanner-related tests.
+
+## Technology Stack
+
+| Technology | Purpose |
+|---|---|
+| Python 3.11+ | Core application |
+| Nmap | Network scanning engine |
+| argparse | Command-line interface |
+| subprocess | External process execution |
+| ipaddress | IP and network validation |
+| pytest | Automated testing |
 
 ## Project Structure
 
 ```text
 Network---Recon---Tool/
-├── .gitignore
-├── AGENTS.md
-├── main.py
-├── README.md
-├── requirements.txt
-├── requirements-dev.txt
+│
 ├── recon_tool/
 │   ├── __init__.py
 │   ├── cli.py
 │   ├── scanner.py
 │   └── validators.py
-└── tests/
-    ├── __init__.py
-    ├── test_cli.py
-    ├── test_scanner.py
-    └── test_validators.py
+│
+├── tests/
+│   ├── __init__.py
+│   ├── test_cli.py
+│   ├── test_scanner.py
+│   └── test_validators.py
+│
+├── main.py
+├── requirements.txt
+├── .gitignore
+└── README.md
 ```
 
 ## Requirements
 
-- **Python 3.11+**
-- **Nmap** installed on the machine executing `scan` (not required on a development machine just to run `help`, `version`, `validate`, or the mocked unit tests; Nmap is **not** a Python pip dependency)
+- Python 3.11 or newer
+- Nmap installed and accessible through the system PATH
+- pip (Python package manager)
 
 ## Installation
 
-### Windows (Development / Unit Testing)
+### 1. Clone the repository
 
-1. Clone the repository and enter the project folder:
+```bash
+git clone https://github.com/atharvverma29/Network---Recon---Tool.git
+cd Network---Recon---Tool
+```
 
-   ```powershell
-   git clone https://github.com/atharvverma29/Network---Recon---Tool.git
-   cd Network---Recon---Tool
-   ```
+### 2. Create a virtual environment
 
-2. Create and activate a virtual environment:
+**Windows:**
 
-   ```powershell
-   python -m venv .venv
-   .\.venv\Scripts\Activate.ps1
-   ```
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
 
-3. Install dependencies:
+**Linux / Kali Linux / macOS:**
 
-   For running the CLI (runtime dependencies only):
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
 
-   ```powershell
-   pip install -r requirements.txt
-   ```
+### 3. Install Python dependencies
 
-   For development and running tests (includes `requirements.txt` and `pytest`):
+```bash
+pip install -r requirements.txt
+```
 
-   ```powershell
-   pip install -r requirements-dev.txt
-   ```
+### 4. Install Nmap
 
-### Kali Linux (Execution & Integration Testing)
+**Kali Linux / Debian-based systems:**
 
-1. Ensure Python 3.11+ and Nmap are installed:
+```bash
+sudo apt update
+sudo apt install nmap
+```
 
-   ```bash
-   sudo apt update
-   sudo apt install -y python3 python3-venv nmap
-   nmap --version
-   ```
+**Windows:**
 
-2. Clone the repository, enter the folder, and set up the virtual environment:
+Install Nmap using its official installer and ensure its installation directory is added to PATH.
 
-   ```bash
-   git clone https://github.com/atharvverma29/Network---Recon---Tool.git
-   cd Network---Recon---Tool
-   python3 -m venv .venv
-   source .venv/bin/activate
-   pip install -r requirements-dev.txt
-   ```
+Verify installation:
+
+```bash
+nmap --version
+```
 
 ## Usage
 
-Display help:
+### Display help
 
 ```bash
 python main.py --help
-python main.py help
-python main.py scan --help
 ```
 
-Check tool version:
+### Check version
 
 ```bash
 python main.py --version
-python main.py version
 ```
 
-Validate a target and port specification:
+### Validate a target
+
+```bash
+python main.py validate --target 192.168.1.10
+```
+
+### Validate a target and port specification
 
 ```bash
 python main.py validate --target 192.168.1.0/24 --ports 22,80-443
 ```
 
-Run an authorized Nmap scan and save XML output (requires Nmap on the execution machine):
+### Run a scan against localhost
 
 ```bash
-# Scan loopback IPv4 on specific ports
 python main.py scan --target 127.0.0.1 --ports 22,80,443 --output reports/localhost.xml
-
-# Scan localhost (resolves DNS first and scans only the validated loopback IP addresses)
-python main.py scan --target localhost --ports 80 --output reports/local-host.xml
-
-# Scan a private lab VM with a custom timeout and overwrite protection disabled
-python main.py scan --target 192.168.56.101 --ports 1-1024 --output reports/lab.xml --timeout 180 --overwrite
-
-# Scan a local lab hostname that resolves to a private IP
-python main.py scan --target lab-target.local --ports 22,80 --output reports/lab-local.xml
 ```
 
-> **Safety Note:** Only scan systems you own or have explicit authorization to test. Public IP addresses and hostnames resolving to any public IP are blocked by default (hostname suffixes like `.lab` or `.local` do not bypass IP validation).
->
-> If you have explicit permission to scan an authorized lab target whose resolved IP is outside loopback/private ranges, you can pass `--authorized-lab`. **Use `--authorized-lab` with caution:** it bypasses the private/loopback IP restriction (though DNS is still resolved first and unspecified/multicast addresses remain blocked).
+### Scan a private network
+
+```bash
+python main.py scan --target 192.168.1.0/24 --ports 1-1024 --output reports/network.xml
+```
+
+### Configure scan timeout
+
+```bash
+python main.py scan --target 127.0.0.1 --ports 22,80 --output reports/scan.xml --timeout 120
+```
+
+### Overwrite an existing output file
+
+```bash
+python main.py scan --target 127.0.0.1 --ports 22,80 --output reports/scan.xml --overwrite
+```
+
+### Authorized external lab targets
+
+```bash
+python main.py scan --target YOUR_AUTHORIZED_LAB_IP --ports 80,443 --output reports/lab.xml --authorized-lab
+```
+
+Only use this option when you have explicit authorization to test the target.
 
 ## Running Tests
 
-Unit tests mock Nmap availability and `subprocess.run`, so they pass without Nmap installed. Make sure development dependencies are installed (`pip install -r requirements-dev.txt`), then run:
+Run the automated test suite:
 
 ```bash
-python -m pytest -v
+python -m pytest
 ```
+
+## Security and Responsible Use
+
+This tool is intended for educational purposes, networking experiments, and authorized security testing.
+
+- Scan only systems and networks you own or have explicit permission to assess.
+- Target restrictions are enabled by default.
+- The authorized-lab option should only be used for legitimate, explicitly authorized assessments.
+- Nmap must be installed separately on the machine running the application.
+
+The developer assumes no responsibility for unauthorized use of this software.
+
+## Current Development Status
+
+The project currently includes:
+
+- Modular command-line architecture.
+- Input and target validation.
+- Nmap scanning integration.
+- Controlled scan execution and XML output.
+- Automated test coverage.
+
+### Planned Improvements
+
+- XML result parsing and structured scan summaries.
+- Human-readable HTML and PDF reporting.
+- Service and version enumeration summaries.
+- Improved scan configuration and reporting options.
+
+## Author
+
+**Atharv Verma**
+
+B.Tech CSE | Cybersecurity
+
+- GitHub: [@atharvverma29](https://github.com/atharvverma29)
+
+---
+
+*Built as a cybersecurity learning project focused on Python development, networking, and reconnaissance automation.*
