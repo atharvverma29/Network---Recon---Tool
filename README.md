@@ -19,11 +19,13 @@ A clean, modular Python CLI tool for network reconnaissance and reporting.
 ## Project Structure
 
 ```text
-Network-Recon-Tool/
+Network---Recon---Tool/
 ├── .gitignore
+├── AGENTS.md
 ├── main.py
 ├── README.md
 ├── requirements.txt
+├── requirements-dev.txt
 ├── recon_tool/
 │   ├── __init__.py
 │   ├── cli.py
@@ -44,7 +46,7 @@ Network-Recon-Tool/
 
    ```powershell
    git clone https://github.com/atharvverma29/Network---Recon---Tool.git
-   cd Network-Recon-Tool
+   cd Network---Recon---Tool
    ```
 
 2. Create and activate a virtual environment:
@@ -63,8 +65,16 @@ Network-Recon-Tool/
 
 3. Install dependencies:
 
+   For running the CLI (runtime dependencies only):
+
    ```powershell
    pip install -r requirements.txt
+   ```
+
+   For development and running tests (includes `requirements.txt` and `pytest`):
+
+   ```powershell
+   pip install -r requirements-dev.txt
    ```
 
 ## Usage
@@ -90,6 +100,8 @@ python main.py validate --target 192.168.1.0/24 --ports 22,80-443
 ```
 
 ## Running Tests
+
+Make sure development dependencies are installed (`pip install -r requirements-dev.txt`), then run:
 
 ```powershell
 python -m pytest

@@ -1,3 +1,2 @@
-# Milestone 1 runtime uses only the Python 3.11+ standard library.
-# Development / testing dependencies:
-pytest>=8.0.0
+# Runtime dependencies only.
+# Milestone 1 uses only the Python 3.11+ standard library.
