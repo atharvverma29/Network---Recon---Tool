@@ -112,7 +112,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--authorized-lab",
         action="store_true",
         default=False,
-        help="Confirm explicit authorization for a non-private lab target.",
+        help=(
+            "Explicitly allow resolved non-private/public IP addresses for a "
+            "lab target you have permission to test. Use with caution: bypasses "
+            "the loopback/private IP restriction (still resolves DNS first and "
+            "blocks unspecified/multicast addresses)."
+        ),
     )
 
     return parser
@@ -155,9 +160,13 @@ def _handle_scan(args: argparse.Namespace) -> int:
         return 1
 
     print(f"Scan completed for target: {result.target}")
+    if result.resolved_targets:
+        print(f"Validated IP target(s): {', '.join(result.resolved_targets)}")
     if result.ports is not None:
         print(f"Scanned ports: {result.ports}")
-    print(f"XML report saved to: {result.output_path}")
+    report_paths = result.output_paths or (result.output_path,)
+    for report_path in report_paths:
+        print(f"XML report saved to: {report_path}")
     return 0
 
 

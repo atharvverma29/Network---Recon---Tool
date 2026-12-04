@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -260,5 +261,125 @@ def test_run_nmap_scan_rejects_invalid_arguments(
 
     with pytest.raises(ValidationError, match="positive"):
         run_nmap_scan("127.0.0.1", tmp_path / "scan.xml", timeout=0)
+
+    mock_run.assert_not_called()
+
+
+def test_build_nmap_command_rejects_mixed_ip_families(tmp_path: Path) -> None:
+    """Mixing IPv4 and IPv6 addresses in a single Nmap command must raise ValidationError."""
+    with pytest.raises(ValidationError, match="Cannot combine IPv4 and IPv6"):
+        build_nmap_command("/usr/bin/nmap", ["127.0.0.1", "::1"], tmp_path / "out.xml")
+
+
+def test_run_nmap_scan_passes_resolved_ipv4_not_hostname(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Scanner must pass the exact resolved IPv4 address(es) to Nmap, never the hostname."""
+    monkeypatch.setattr("recon_tool.scanner.shutil.which", lambda _: "/usr/bin/nmap")
+    monkeypatch.setattr(
+        "recon_tool.validators.socket.getaddrinfo",
+        lambda host, *_: [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("192.168.56.101", 0))],
+    )
+
+    recorded_commands: list[list[str]] = []
+
+    def fake_run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        recorded_commands.append(command)
+        return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("recon_tool.scanner.subprocess.run", fake_run)
+
+    output_file = tmp_path / "lab.xml"
+    result = run_nmap_scan("kali-target.lab", output_file, ports="22,80")
+
+    assert result.target == "kali-target.lab"
+    assert result.resolved_targets == ("192.168.56.101",)
+    assert recorded_commands == [
+        ["/usr/bin/nmap", "-p", "22,80", "-oX", str(output_file), "192.168.56.101"]
+    ]
+    assert "kali-target.lab" not in recorded_commands[0]
+
+
+def test_run_nmap_scan_passes_resolved_ipv6_with_dash_6(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Hostname resolving to private IPv6 must invoke Nmap with -6 and the resolved IPv6."""
+    monkeypatch.setattr("recon_tool.scanner.shutil.which", lambda _: "/usr/bin/nmap")
+    monkeypatch.setattr(
+        "recon_tool.validators.socket.getaddrinfo",
+        lambda host, *_: [(socket.AF_INET6, socket.SOCK_STREAM, 0, "", ("fd00::10", 0, 0, 0))],
+    )
+
+    recorded_commands: list[list[str]] = []
+
+    def fake_run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        recorded_commands.append(command)
+        return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("recon_tool.scanner.subprocess.run", fake_run)
+
+    output_file = tmp_path / "ipv6.xml"
+    result = run_nmap_scan("ipv6-host.local", output_file)
+
+    assert result.resolved_targets == ("fd00::10",)
+    assert recorded_commands == [
+        ["/usr/bin/nmap", "-6", "-oX", str(output_file), "fd00::10"]
+    ]
+
+
+def test_run_nmap_scan_dualstack_hostname_scans_both_validated_ips(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Dual-stack hostname resolving to safe IPv4 and IPv6 scans each family cleanly."""
+    monkeypatch.setattr("recon_tool.scanner.shutil.which", lambda _: "/usr/bin/nmap")
+    monkeypatch.setattr(
+        "recon_tool.validators.socket.getaddrinfo",
+        lambda host, *_: [
+            (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.1", 0)),
+            (socket.AF_INET6, socket.SOCK_STREAM, 0, "", ("::1", 0, 0, 0)),
+        ],
+    )
+
+    recorded_commands: list[list[str]] = []
+
+    def fake_run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        recorded_commands.append(command)
+        return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("recon_tool.scanner.subprocess.run", fake_run)
+
+    output_file = tmp_path / "localhost.xml"
+    ipv6_output = tmp_path / "localhost_ipv6.xml"
+    result = run_nmap_scan("localhost", output_file, ports="80")
+
+    assert result.resolved_targets == ("127.0.0.1", "::1")
+    assert result.output_paths == (output_file, ipv6_output)
+    assert recorded_commands == [
+        ["/usr/bin/nmap", "-p", "80", "-oX", str(output_file), "127.0.0.1"],
+        ["/usr/bin/nmap", "-6", "-p", "80", "-oX", str(ipv6_output), "::1"],
+    ]
+
+
+def test_run_nmap_scan_blocks_lab_hostname_with_mixed_public_ip_before_nmap(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Hostname resolving to both private and public IPs must never invoke Nmap."""
+    monkeypatch.setattr("recon_tool.scanner.shutil.which", lambda _: "/usr/bin/nmap")
+    monkeypatch.setattr(
+        "recon_tool.validators.socket.getaddrinfo",
+        lambda host, *_: [
+            (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("192.168.1.10", 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("8.8.8.8", 0)),
+        ],
+    )
+    mock_run = MagicMock()
+    monkeypatch.setattr("recon_tool.scanner.subprocess.run", mock_run)
+
+    with pytest.raises(ValidationError, match="8.8.8.8"):
+        run_nmap_scan("split.lab", tmp_path / "blocked.xml")
 
     mock_run.assert_not_called()

@@ -19,7 +19,7 @@ A clean, modular Python CLI tool for network reconnaissance and reporting.
   - Detects whether `nmap` is available in `PATH` and reports a clear error if missing
   - Executes Nmap safely via `subprocess.run` with an argument list (`shell=False`), timeout support, and XML output (`-oX`)
   - Protects existing output files from accidental overwrite unless `--overwrite` is passed
-  - Restricts scanning by default to loopback, private IP/CIDR ranges, and local lab domains (`.lab`, `.local`, `.internal`, `.home.arpa`)
+  - Restricts scanning by default to loopback and private IPv4/IPv6 addresses; hostnames are resolved via DNS before scanning, every resolved IP is validated, and Nmap scans only the exact validated IP addresses
 
 ## Project Structure
 
@@ -126,17 +126,22 @@ python main.py validate --target 192.168.1.0/24 --ports 22,80-443
 Run an authorized Nmap scan and save XML output (requires Nmap on the execution machine):
 
 ```bash
-# Scan localhost on specific ports
+# Scan loopback IPv4 on specific ports
 python main.py scan --target 127.0.0.1 --ports 22,80,443 --output reports/localhost.xml
 
-# Scan a private lab target with a custom timeout and overwrite protection disabled
+# Scan localhost (resolves DNS first and scans only the validated loopback IP addresses)
+python main.py scan --target localhost --ports 80 --output reports/local-host.xml
+
+# Scan a private lab VM with a custom timeout and overwrite protection disabled
 python main.py scan --target 192.168.56.101 --ports 1-1024 --output reports/lab.xml --timeout 180 --overwrite
 
-# Explicitly confirm an authorized non-private lab target
-python main.py scan --target scanme.nmap.org --ports 80 --output reports/scanme.xml --authorized-lab
+# Scan a local lab hostname that resolves to a private IP
+python main.py scan --target lab-target.local --ports 22,80 --output reports/lab-local.xml
 ```
 
-> **Safety Note:** Only scan systems you own or have explicit authorization to test. Public IP addresses and arbitrary internet hostnames are blocked by default.
+> **Safety Note:** Only scan systems you own or have explicit authorization to test. Public IP addresses and hostnames resolving to any public IP are blocked by default (hostname suffixes like `.lab` or `.local` do not bypass IP validation).
+>
+> If you have explicit permission to scan an authorized lab target whose resolved IP is outside loopback/private ranges, you can pass `--authorized-lab`. **Use `--authorized-lab` with caution:** it bypasses the private/loopback IP restriction (though DNS is still resolved first and unspecified/multicast addresses remain blocked).
 
 ## Running Tests
 

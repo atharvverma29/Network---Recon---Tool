@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import socket
 
 _HOSTNAME_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
 _MIN_PORT = 1
 _MAX_PORT = 65535
-_LOOPBACK_HOSTNAMES = frozenset({"localhost", "localhost.localdomain"})
-_LAB_DOMAIN_SUFFIXES = (".lab", ".local", ".internal", ".home.arpa")
 
 
 class ValidationError(ValueError):
@@ -95,36 +94,110 @@ def is_ipv6_target(target: str) -> bool:
         return False
 
 
-def validate_scan_target(target: str, *, allow_authorized_lab: bool = False) -> str:
-    """Validate that *target* is safe and authorized for active scanning.
-
-    By default, only loopback addresses, private IP/CIDR ranges, and reserved
-    local/lab hostnames (``.lab``, ``.local``, ``.internal``, ``.home.arpa``)
-    are permitted. Public IPs and arbitrary internet hostnames are blocked
-    unless *allow_authorized_lab* is explicitly enabled for an authorized lab.
+def resolve_hostname(hostname: str) -> list[str]:
+    """Resolve *hostname* to deduplicated IPv4 and IPv6 address strings.
 
     Args:
-        target: Raw target string provided by the user.
-        allow_authorized_lab: Whether the caller explicitly confirmed that a
-            non-private target is an authorized lab system.
+        hostname: Syntactically valid hostname to resolve via system DNS.
 
     Returns:
-        Normalized target string.
+        Ordered list of unique IPv4 and IPv6 address strings.
 
     Raises:
-        ValidationError: If the target is malformed or outside authorized scope.
+        ValidationError: If DNS resolution fails or returns no IP addresses.
+    """
+    try:
+        records = socket.getaddrinfo(hostname, None)
+    except socket.gaierror as exc:
+        raise ValidationError(
+            f"Could not resolve hostname '{hostname}': {exc}"
+        ) from exc
+
+    resolved: list[str] = []
+    seen: set[str] = set()
+    for family, _, _, _, sockaddr in records:
+        if family not in (socket.AF_INET, socket.AF_INET6):
+            continue
+        raw_ip = str(sockaddr[0])
+        if raw_ip not in seen:
+            seen.add(raw_ip)
+            resolved.append(raw_ip)
+
+    if not resolved:
+        raise ValidationError(
+            f"Hostname '{hostname}' did not resolve to any IPv4 or IPv6 addresses."
+        )
+
+    return resolved
+
+
+def _validate_resolved_ip(
+    ip_str: str,
+    *,
+    source_label: str,
+    allow_authorized_lab: bool,
+) -> str:
+    """Validate a single resolved IP address against permitted scan scope."""
+    try:
+        address = ipaddress.ip_address(ip_str)
+    except ValueError as exc:
+        raise ValidationError(
+            f"Resolved invalid IP address '{ip_str}' for '{source_label}'."
+        ) from exc
+
+    if address.is_unspecified or address.is_multicast:
+        raise ValidationError(
+            f"Resolved IP '{ip_str}' for '{source_label}' is unspecified or multicast, "
+            "which is never permitted for scanning."
+        )
+
+    if _is_safe_ip(address) or allow_authorized_lab:
+        return ip_str
+
+    raise ValidationError(
+        f"Resolved IP '{ip_str}' for '{source_label}' is outside loopback/private scope. "
+        "All resolved IPv4 and IPv6 addresses must be loopback or private unless "
+        "--authorized-lab is explicitly provided for an authorized lab system."
+    )
+
+
+def resolve_scan_targets(
+    target: str,
+    *,
+    allow_authorized_lab: bool = False,
+) -> list[str]:
+    """Validate *target* and return exact IP/CIDR targets safe for Nmap scanning.
+
+    Hostnames are resolved to IPv4 and IPv6 addresses before scanning, and every
+    resolved IP is checked against the permitted scope. Returning the resolved
+    IP list ensures Nmap scans those exact validated addresses rather than
+    performing a second DNS lookup.
+
+    Args:
+        target: Raw target IP, CIDR range, or hostname.
+        allow_authorized_lab: Explicitly permits non-private/public IP addresses
+            for authorized lab targets only. Never permits unspecified or
+            multicast addresses. Use with caution.
+
+    Returns:
+        List containing the validated CIDR/IP literal or all validated resolved
+        IPv4/IPv6 addresses for a hostname.
+
+    Raises:
+        ValidationError: If the target is malformed, unresolvable, or resolves
+            to any address outside permitted scope.
     """
     cleaned = validate_target(target)
 
     if "/" in cleaned:
         network = ipaddress.ip_network(cleaned, strict=False)
         if _is_safe_ip(network.network_address) and _is_safe_ip(network.broadcast_address):
-            return cleaned
+            return [cleaned]
         if allow_authorized_lab and not network.is_unspecified and not network.is_multicast:
-            return cleaned
+            return [cleaned]
         raise ValidationError(
             f"Target network '{cleaned}' is outside private/loopback scope. "
-            "Public or non-private CIDR ranges are restricted to authorized lab targets only."
+            "Public or non-private CIDR ranges require explicit --authorized-lab confirmation."
         )
 
     try:
@@ -133,27 +206,47 @@ def validate_scan_target(target: str, *, allow_authorized_lab: bool = False) -> 
         address = None
 
     if address is not None:
-        if _is_safe_ip(address):
-            return cleaned
-        if allow_authorized_lab and not address.is_unspecified and not address.is_multicast:
-            return cleaned
-        raise ValidationError(
-            f"Target IP '{cleaned}' is not a loopback or private address. "
-            "Scanning public or reserved IPs is blocked by default."
+        return [
+            _validate_resolved_ip(
+                cleaned,
+                source_label=cleaned,
+                allow_authorized_lab=allow_authorized_lab,
+            )
+        ]
+
+    resolved_ips = resolve_hostname(cleaned)
+    return [
+        _validate_resolved_ip(
+            ip_str,
+            source_label=cleaned,
+            allow_authorized_lab=allow_authorized_lab,
         )
+        for ip_str in resolved_ips
+    ]
 
-    lowered = cleaned.lower()
-    if lowered in _LOOPBACK_HOSTNAMES or lowered.endswith(_LAB_DOMAIN_SUFFIXES):
-        return cleaned
 
-    if allow_authorized_lab:
-        return cleaned
+def validate_scan_target(target: str, *, allow_authorized_lab: bool = False) -> str:
+    """Validate that *target* is safe and authorized for active scanning.
 
-    raise ValidationError(
-        f"Target hostname '{cleaned}' is not a loopback or local lab domain "
-        "(.lab, .local, .internal, .home.arpa). Pass --authorized-lab only for "
-        "explicitly authorized lab targets."
-    )
+    Hostnames are resolved via DNS and every resolved IPv4 and IPv6 address is
+    checked against the permitted scope; hostname suffixes alone never authorize
+    a scan.
+
+    Args:
+        target: Raw target string provided by the user.
+        allow_authorized_lab: Explicitly permits non-private/public IP addresses
+            for authorized lab targets only. Use with caution.
+
+    Returns:
+        Normalized target string.
+
+    Raises:
+        ValidationError: If the target is malformed, unresolvable, or resolves
+            to any address outside permitted scope.
+    """
+    cleaned = validate_target(target)
+    resolve_scan_targets(cleaned, allow_authorized_lab=allow_authorized_lab)
+    return cleaned
 
 
 def _parse_port(token: str) -> int:
